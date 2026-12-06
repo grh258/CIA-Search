@@ -1,0 +1,3 @@
+{"query": "¿Cómo autentico una llamada al API de pedidos de la CIA?", "relevant_sources": ["manual_api_pedidos"]}
+{"query": "¿Qué DAG carga el maestro de clientes y con qué frecuencia corre?", "relevant_sources": ["dag_maestro_clientes"]}
+{"query": "¿Qué lineamientos de nomenclatura aplican a un nuevo DAG?", "relevant_sources": ["lineamientos_dags"]}
