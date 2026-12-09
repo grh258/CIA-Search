@@ -19,8 +19,7 @@ class Settings(BaseSettings):
     storage_container: str = "cia-raw"
 
     redis_host: str = ""
-    redis_port: int = 6380
-    redis_password: str = ""
+    redis_port: int = 10000
     semantic_cache_threshold: float = 0.93
     semantic_cache_ttl_s: int = 86400
 

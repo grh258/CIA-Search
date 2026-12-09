@@ -22,7 +22,7 @@
 | LLM de generación | Azure OpenAI `gpt-4o` | Buen seguimiento de instrucciones/citas y multimodal; `gpt-4o-mini` como opción de menor costo si el golden set lo permite |
 | OCR/Layout | Azure AI Document Intelligence `prebuilt-layout` | Extrae tablas y estructura a Markdown; soporta PDFs escaneados |
 | Búsqueda | Azure AI Search (Basic + semantic ranker) | Híbrido BM25+vector+RRF nativo, filtros, sharding por partición/réplica, analizador `es.microsoft` |
-| Caché | Azure Cache for Redis | Caché de embeddings + semantic query cache |
+| Caché | Azure Managed Redis (Balanced_B0, autenticación Entra ID, política `VolatileLRU`) | Caché de embeddings + semantic query cache. Reemplaza a Azure Cache for Redis, cuyo retiro Microsoft ya anunció, y permite evolucionar a RediSearch/vectores |
 | Cómputo | Azure Container Apps (API) + Container Apps Job (ingesta) | Escala a cero/HTTP, sin gestionar K8s, bajo costo |
 | Observabilidad | Application Insights + Log Analytics | Trazas, métricas y KQL |
 
@@ -33,10 +33,10 @@ Obligatorio: **Semantic Indexing Pattern**. Complementarios: **Hybrid Search**, 
 **Trade-offs:** el semantic ranker mejora MRR pero agrega ~100–300 ms y costo por consulta; el caché semántico reduce costo pero puede devolver respuestas levemente desactualizadas → se invalida con `corpus_version`.
 
 ## 4. Contenerización
-`Dockerfile` multi-stage (builder → base → `api` | `ingest` | `test`), imagen `python:3.12-slim`, usuario no root (UID 10001), sin secretos en la imagen (Managed Identity; la clave de Redis como *secret* de Container Apps), `HEALTHCHECK`, tests básicos en target `test` (`docker build --target test .`).
+`Dockerfile` multi-stage (builder → base → `api` | `ingest` | `test`), imagen `python:3.12-slim`, usuario no root (UID 10001), sin secretos en la imagen (Managed Identity para todos los servicios, incluido Redis vía Entra ID), `HEALTHCHECK`, tests básicos en target `test` (`docker build --target test .`).
 
 ## 5. Orquestación
-Azure Container Apps: API con autoescalado HTTP (1–5 réplicas), job manual de ingesta (re-ejecutable o programable con cron). **Por qué no AKS:** para el alcance, ACA da escalabilidad y menor costo operativo; AKS se justifica con >10 servicios o GPUs propias. **Costos:** ACA cobra por uso; el costo fijo dominante es AI Search (Basic) + Redis Basic.
+Azure Container Apps: API con autoescalado HTTP (1–5 réplicas), job manual de ingesta (re-ejecutable o programable con cron). **Por qué no AKS:** para el alcance, ACA da escalabilidad y menor costo operativo; AKS se justifica con >10 servicios o GPUs propias. **Costos:** ACA cobra por uso; el costo fijo dominante es AI Search (Basic) + Azure Managed Redis (B0).
 
 ## 6. Arquitectura completa
 ```mermaid
@@ -114,4 +114,4 @@ Dashboards: Azure Workbook con latencia p50/p95, QPS, hit rate, consultas sin re
 | 6 | Observabilidad, RAGAS, documentación y lecciones aprendidas | 11, 12 |
 
 ## Seguridad
-Managed Identity y RBAC (sin llaves de AOAI/Search/Storage/DI), `disableLocalAuth`, TLS 1.2, Blob sin acceso público. **Antes de indexar documentos reales de Alicorp**, confirmar con tu equipo las políticas de clasificación de información y usar red privada (Private Endpoints) para un entorno productivo.
+Managed Identity y RBAC (sin llaves de AOAI/Search/Storage/DI) y Entra ID con políticas de acceso de datos en Azure Managed Redis (`accessKeysAuthentication: Disabled`), `disableLocalAuth`, TLS 1.2, Blob sin acceso público. **Antes de indexar documentos reales de Alicorp**, confirmar con tu equipo las políticas de clasificación de información y usar red privada (Private Endpoints) para un entorno productivo.

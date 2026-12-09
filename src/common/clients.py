@@ -1,5 +1,6 @@
 """Fábrica de clientes Azure (Managed Identity / DefaultAzureCredential)."""
 import redis
+from redis_entraid.cred_provider import create_from_default_azure_credential
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from azure.search.documents import SearchClient
 from azure.search.documents.indexes import SearchIndexClient
@@ -7,6 +8,7 @@ from openai import AzureOpenAI
 from .config import get_settings
 
 _cred = DefaultAzureCredential()
+_redis: redis.Redis | None = None
 
 
 def aoai() -> AzureOpenAI:
@@ -29,8 +31,15 @@ def index_client() -> SearchIndexClient:
 
 
 def redis_client() -> redis.Redis | None:
+    """Azure Managed Redis con Entra ID. Usa DefaultAzureCredential: Managed Identity en Azure
+    (AZURE_CLIENT_ID) o 'az login' en local. El token se renueva automaticamente."""
+    global _redis
     s = get_settings()
     if not s.redis_host:
         return None
-    return redis.Redis(host=s.redis_host, port=s.redis_port, password=s.redis_password or None,
-                       ssl=s.redis_port == 6380, decode_responses=False)
+    if _redis is None:
+        provider = create_from_default_azure_credential(("https://redis.azure.com/.default",))
+        _redis = redis.Redis(host=s.redis_host, port=s.redis_port, ssl=True,
+                             credential_provider=provider, decode_responses=False,
+                             socket_timeout=3, socket_connect_timeout=3, health_check_interval=30)
+    return _redis

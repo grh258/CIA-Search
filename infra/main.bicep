@@ -1,13 +1,17 @@
 // Infraestructura CIA Knowledge Search en Azure (MVP balanced)
-// az deployment group create -g rg-cia-search -f infra/main.bicep -p prefix=ciasearch
+// az deployment group create -g rg-cia-search-ent -f infra/main.bicep -p prefix=ciasearch
 targetScope = 'resourceGroup'
 
-@minLength(3) @maxLength(12)
+@minLength(3)
+@maxLength(12)
 param prefix string
 param location string = resourceGroup().location
-param chatModel string = 'gpt-4o'
-param chatModelVersion string = '2024-08-06'
+param chatModel string = 'gpt-4.1'
+param chatModelVersion string = '2025-04-14'
 param embedModel string = 'text-embedding-3-large'
+param searchLocation string = 'centralus'
+@description('Object ID de tu usuario (az ad signed-in-user show --query id -o tsv) para acceder a Redis en desarrollo local. Vacio = no asignar.')
+param devObjectId string = 'f41683c2-2e05-4ed6-8abf-3b6684cd043e'
 
 var uniq = uniqueString(resourceGroup().id)
 var roles = {
@@ -76,12 +80,12 @@ resource di 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
   location: location
   kind: 'FormRecognizer'
   sku: { name: 'S0' }
-  properties: { customSubDomainName: '${prefix}-di-${take(uniq, 5)}', disableLocalAuth: true }
+  properties: { customSubDomainName: '${prefix}-di-${take(uniq, 5)}', disableLocalAuth: true, publicNetworkAccess: 'Enabled', networkAcls: { defaultAction: 'Allow', ipRules: [], virtualNetworkRules: [] } }
 }
 
 resource search 'Microsoft.Search/searchServices@2024-06-01-preview' = {
   name: '${prefix}-search-${take(uniq, 5)}'
-  location: location
+  location: searchLocation
   sku: { name: 'basic' }
   properties: {
     replicaCount: 1
@@ -91,14 +95,43 @@ resource search 'Microsoft.Search/searchServices@2024-06-01-preview' = {
   }
 }
 
-resource redis 'Microsoft.Cache/redis@2024-03-01' = {
+resource redis 'Microsoft.Cache/redisEnterprise@2025-07-01' = {
   name: '${prefix}-redis-${take(uniq, 5)}'
   location: location
-  properties: {
-    sku: { name: 'Basic', family: 'C', capacity: 0 }
-    minimumTlsVersion: '1.2'
-    enableNonSslPort: false
+  sku: {
+    name: 'Balanced_B0'
   }
+  properties: {
+    encryption: {}
+    highAvailability: 'Disabled'
+    minimumTlsVersion: '1.2'
+    publicNetworkAccess: 'Enabled'
+  }
+}
+
+resource redisDb 'Microsoft.Cache/redisEnterprise/databases@2025-07-01' = {
+  parent: redis
+  name: 'default'
+  properties: {
+    clientProtocol: 'Encrypted'
+    clusteringPolicy: 'OSSCluster'
+    evictionPolicy: 'VolatileLRU'
+    modules: []
+    port: 10000
+  }
+}
+
+resource redisAclApp 'Microsoft.Cache/redisEnterprise/databases/accessPolicyAssignments@2025-04-01' = {
+  parent: redisDb
+  name: 'app-identity'
+  properties: { accessPolicyName: 'default', user: { objectId: id.properties.principalId } }
+}
+
+resource redisAclDev 'Microsoft.Cache/redisEnterprise/databases/accessPolicyAssignments@2025-04-01' = if (!empty(devObjectId)) {
+  parent: redisDb
+  name: 'developer'
+  dependsOn: [redisAclApp]
+  properties: { accessPolicyName: 'default', user: { objectId: devObjectId } }
 }
 
 resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
@@ -164,7 +197,6 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
     configuration: {
       ingress: { external: true, targetPort: 8000 }
       registries: [{ server: acr.properties.loginServer, identity: id.id }]
-      secrets: [{ name: 'redis-pwd', value: redis.listKeys().primaryKey }]
     }
     template: {
       containers: [{
@@ -181,7 +213,8 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
           { name: 'DOCINTEL_ENDPOINT', value: di.properties.endpoint }
           { name: 'STORAGE_ACCOUNT_URL', value: st.properties.primaryEndpoints.blob }
           { name: 'REDIS_HOST', value: redis.properties.hostName }
-          { name: 'REDIS_PASSWORD', secretRef: 'redis-pwd' }
+          { name: 'REDIS_PORT', value: '10000' }
+          { name: 'REDIS_SSL', value: 'true' }
           { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appi.properties.ConnectionString }
         ]
         probes: [{ type: 'Liveness', httpGet: { path: '/health', port: 8000 } }]

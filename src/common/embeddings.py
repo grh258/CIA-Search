@@ -5,6 +5,7 @@ from .clients import aoai, redis_client
 from .config import get_settings
 
 BATCH = 64
+EMB_TTL_S = 60 * 60 * 24 * 30  # 30 dias; con TTL la politica VolatileLRU puede expulsar si falta memoria
 
 
 def _key(model: str, dims: int, text: str) -> str:
@@ -36,7 +37,7 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
             out[i] = d.embedding
             if r:
                 r.set(_key(s.azure_openai_embed_deployment, s.embed_dimensions, texts[i]),
-                      np.asarray(d.embedding, dtype=np.float32).tobytes())
+                      np.asarray(d.embedding, dtype=np.float32).tobytes(), ex=EMB_TTL_S)
     return out  # type: ignore[return-value]
 
 

@@ -2,7 +2,7 @@
 .SYNOPSIS
   Despliega CIA Knowledge Search en Azure (equivalente a deploy.sh) - Windows PowerShell 5.1+ / PowerShell 7.
 .EXAMPLE
-  .\scripts\deploy.ps1 -ResourceGroup rg-cia-search -Prefix ciasearch -Location eastus2
+  .\scripts\deploy.ps1 -ResourceGroup rg-cia-search-ent -Prefix ciasearch -Location eastus2
 .NOTES
   Ejecutar desde la raiz del repo. Requiere Azure CLI (az) y haber hecho 'az login'.
 #>
@@ -47,14 +47,13 @@ $redisName = $redisHost.Split(".")[0]
 $tag       = Get-Date -Format "yyyyMMddHHmmss"
 
 Write-Host ">> Construyendo imagenes en ACR ($acr)..."
-Invoke-Az acr build -r $acr -t "cia-api:$tag"    --target api    . | Out-Null
-Invoke-Az acr build -r $acr -t "cia-ingest:$tag" --target ingest . | Out-Null
+Invoke-Az acr build -r $acr -t "cia-api:$tag"    --target api    --no-logs . | Out-Null
+Invoke-Az acr build -r $acr -t "cia-ingest:$tag" --target ingest --no-logs . | Out-Null
 
 Write-Host ">> Actualizando API..."
 Invoke-Az containerapp update -g $ResourceGroup -n "$Prefix-api" --image "$acr.azurecr.io/cia-api:$tag" -o none | Out-Null
 
 Write-Host ">> Job de ingesta..."
-$redisKey = (Invoke-Az redis list-keys -g $ResourceGroup -n $redisName --query primaryKey -o tsv).Trim()
 $jobName  = "$Prefix-ingest"
 $image    = "$acr.azurecr.io/cia-ingest:$tag"
 
@@ -63,10 +62,12 @@ if ($LASTEXITCODE -ne 0) {
     $jobArgs = @(
         "containerapp", "job", "create", "-g", $ResourceGroup, "-n", $jobName,
         "--environment", $envName, "--trigger-type", "Manual", "--replica-timeout", "3600",
+        "--replica-retry-limit", "1",
+        "--replica-completion-count", "1",
+        "--parallelism", "1",
         "--image", $image,
         "--registry-server", "$acr.azurecr.io", "--registry-identity", $identity,
         "--mi-user-assigned", $identity, "--cpu", "1", "--memory", "2Gi",
-        "--secrets", "redis-pwd=$redisKey",
         "--env-vars",
         "AZURE_CLIENT_ID=$clientId",
         "AZURE_OPENAI_ENDPOINT=$($o.openaiEndpoint.value)",
@@ -75,12 +76,12 @@ if ($LASTEXITCODE -ne 0) {
         "DOCINTEL_ENDPOINT=$($o.docintelEndpoint.value)",
         "STORAGE_ACCOUNT_URL=https://$storage.blob.core.windows.net",
         "REDIS_HOST=$redisHost",
-        "REDIS_PASSWORD=secretref:redis-pwd",
+        "REDIS_PORT=10000",
         "-o", "none"
     )
     Invoke-Az @jobArgs | Out-Null
 } else {
-    Invoke-Az containerapp job update -g $ResourceGroup -n $jobName --image $image -o none | Out-Null
+    Invoke-Az containerapp job update -g $ResourceGroup -n $jobName --replica-retry-limit 1 --replica-completion-count 1 --parallelism 1 --image $image -o none | Out-Null
 }
 
 Write-Host ""

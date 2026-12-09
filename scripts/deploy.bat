@@ -1,6 +1,6 @@
 @echo off
 REM Lanzador: ejecuta deploy.ps1 sin cambiar la politica de ejecucion del equipo.
-REM Uso: scripts\deploy.bat rg-cia-search ciasearch eastus2
+REM Uso: scripts\deploy.bat rg-cia-search-ent ciasearch eastus2
 if "%~2"=="" (
   echo Uso: %~nx0 ^<resource-group^> ^<prefix^> [location]
   exit /b 1
